@@ -208,11 +208,11 @@ sm = slab.solve(1.55, num_modes=2, group_index=True)
 print(sm)
 sm["TE0"].plot("Ex");'''),
     ("md", r"""**Exercise 5.** Solve 220 nm thick strips of width 0.5, 1, 2 and 4 um and print the $n_\mathrm{eff}$ of TE0 for each, next to the slab's TE0 above."""),
-    ("md", """A **bend** of radius $R$ can be modelled with `solve(..., bend_radius=R)`. The mode moves towards the outside of the bend. (Bend *loss* needs absorbing boundaries, which this version does not have yet, so only $n_\\mathrm{eff}$ and the mode shape are meaningful.)"""),
+    ("md", """A **bend** can be modelled with `solve(..., bend_radius=b)`. The centre of curvature lies a distance $b$ to the right of the simulation region, so the bend radius $R$ of the waveguide's centre line is $b$ plus the distance from the centre line to the right boundary: $R = b + 2.0$ um in the 4 um wide region below. The outside of the bend is on the left ($-x$), and the mode moves towards it. (Bend *loss* needs absorbing boundaries, which this version does not have yet, so only $n_\\mathrm{eff}$ and the mode shape are meaningful.)"""),
     ("code", '''wide = et.strip_waveguide(0.5, 0.22, region_width=4.0)
 fig, axs = plt.subplots(1, 2, figsize=(11, 3.2))
 for a, R in zip(axs, (None, 5.0)):
-    m = wide.solve(1.55, num_modes=1, bend_radius=R)[0]
+    m = wide.solve(1.55, num_modes=1, bend_radius=R - 2.0 if R else None)[0]
     m.plot("E2", ax=a, xlim=(-1.0, 1.0), ylim=(-0.5, 0.7))
     a.set_title(f"R = {R} um, neff = {m.neff.real:.4f}" if R else f"straight, neff = {m.neff.real:.4f}")
 plt.tight_layout()'''),
