@@ -78,7 +78,7 @@ disp.plot("ng"); disp.plot("D")      # also disp.neff, disp.ng, disp.D arrays, s
 - `.plot_index(wavelength=1.55, show_mesh=False, xlim=None, ylim=None)`, `.index(wavelength)` → n array `[ix, iy]`, `.x`, `.y`, `.mesh_info()`
 - `.solve(wavelength=1.55, num_modes=6, n_guess=None, bend_radius=None, group_index=False)` → `ModeSet`
   - `n_guess`: the solver returns the modes whose neff is closest to this value (default: highest index present → fundamental first).
-  - `bend_radius` (um): conformal transformation; centre of curvature at x = center[0] − R; the mode shifts to +x. Gives neff and shape only (no bend loss with metal boundaries). Make `region_width` large enough.
+  - `bend_radius` (um): b, the distance from the region's right boundary to the centre of curvature (conformal transformation). The bend radius of the centre line at center[0] is R = b + (right boundary − center[0]), so `bend_radius = R - 2.0` in a 4 um wide region; if you change the region, change b with it. The index becomes n(x)(1 − x/R): the outside of the bend is −x and the mode shifts to −x. Gives neff and shape only (no bend loss with metal boundaries). Make `region_width` large enough.
   - `group_index=True`: fills `mode.ng` (2 extra solves).
 - `.wavelength_sweep(wavelengths, num_modes=2, n_guess=None)` → `DispersionResult`
 

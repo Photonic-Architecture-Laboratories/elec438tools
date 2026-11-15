@@ -91,8 +91,27 @@ def test_power_centroid():
     assert abs(xc) < 1e-6  # symmetric strip: centred on x = 0
     assert abs(yc - np.sum(straight.y * S.sum(axis=0)) / S.sum()) < 1e-12
     assert 0.0 < yc < 0.22
-    bent = sim.solve(1.55, num_modes=1, bend_radius=5.0)["TE0"]
-    assert bent.power_centroid[0] > 0.005  # the mode moves towards the outside of the bend, +x
+    bent = sim.solve(1.55, num_modes=1, bend_radius=5.0 - 2.0)["TE0"]  # R = 5 um
+    assert bent.power_centroid[0] < -0.005  # the mode moves towards the outside of the bend, -x
+
+
+def test_bend_convention():
+    """bend_radius = b: centre of curvature b beyond the right boundary, R = b + (right edge - centre).
+    The index must be n(x)(1 - x/R), and the result must not depend on the region for a fixed R."""
+    from elec438tools import fde
+    R = 5.0
+    sim = et.strip_waveguide(width=0.5, height=0.22, region_width=4.0, dx=0.04, fine_dx=0.02)
+    bent_eps = fde.averaged_eps(sim.structures, sim.background, 1.55, *sim.axes, sim.subpixel,
+                                bend_radius=-R, bend_x=0.0)
+    flat_eps = fde.averaged_eps(sim.structures, sim.background, 1.55, *sim.axes, sim.subpixel)
+    x = sim.axes[0].centers
+    assert np.allclose(bent_eps[0] / flat_eps[0], ((1 - x / R) ** 2)[:, None])
+    bent = sim.solve(1.55, num_modes=1, bend_radius=R - 2.0)["TE0"]
+    wider = et.strip_waveguide(width=0.5, height=0.22, region_width=6.0, dx=0.04, fine_dx=0.02)
+    same = wider.solve(1.55, num_modes=1, bend_radius=R - 3.0)["TE0"]  # the same R in a wider region
+    assert abs(bent.neff.real - same.neff.real) < 1e-4
+    assert abs(bent.power_centroid[0] - same.power_centroid[0]) < 1e-3
+    assert bent.neff.real > sim.solve(1.55, num_modes=1)["TE0"].neff.real  # neff rises in a bend
 
 
 def test_width_sweep_and_dispersion():

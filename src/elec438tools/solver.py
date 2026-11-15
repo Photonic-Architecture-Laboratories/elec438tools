@@ -157,9 +157,12 @@ class ModeSolver:
         wavelength : vacuum wavelength in um.
         num_modes : number of modes to return.
         n_guess : the solver returns the modes whose effective index is closest to this value.
-        bend_radius : bend radius in um (conformal transformation); the centre of curvature is
-            at x = center[0] - bend_radius, so the mode shifts towards +x. neff is referred to
-            the radius at center[0]. Radiation loss of bends is not computed with metal boundaries.
+        bend_radius : b in um (conformal transformation); the centre of curvature lies a distance b
+            to the right of the region's right boundary, so the bend radius at center[0] is
+            R = b + (right boundary - center[0]), e.g. R = b + 2.0 in a 4 um wide region. The
+            index becomes n(x) (1 - (x - center[0])/R): the outside of the bend is -x and the mode
+            shifts towards -x. neff is referred to the radius R at center[0]. Radiation loss of
+            bends is not computed with metal boundaries.
         group_index : also compute ng = neff - wavelength * dneff/dwavelength for each mode
             (two extra solves at wavelength * (1 +- 1e-3)).
 
@@ -169,15 +172,21 @@ class ModeSolver:
         user_guess = n_guess is not None
         if n_guess is None:
             n_guess = n_max
-        raw = self._raw(wavelength, num_modes, n_guess, bend_radius)
-        n_clad = self._edge_index(wavelength, bend_radius)
+        radius = None
+        if bend_radius:
+            if self.region_width is None or bend_radius < 0:
+                raise ValueError("bend_radius needs a 2D region (region_width) and b >= 0.")
+            # signed radius about center[0]; negative because the centre of curvature is on the right
+            radius = -(bend_radius + self.axes[0].hi - self.center[0])
+        raw = self._raw(wavelength, num_modes, n_guess, radius)
+        n_clad = self._edge_index(wavelength, radius)
         modes = [Mode(i, neff, F, wavelength, self, n_clad, bend_radius) for i, (neff, F) in enumerate(raw)]
         if group_index:
             d = 1e-3 * wavelength
             # a shift just above the top mode finds the same set of modes, faster
             guess = n_guess if user_guess else max(m.neff.real for m in modes) + 0.01
-            plus = self._raw(wavelength + d, num_modes + 2, guess, bend_radius)
-            minus = self._raw(wavelength - d, num_modes + 2, guess, bend_radius)
+            plus = self._raw(wavelength + d, num_modes + 2, guess, radius)
+            minus = self._raw(wavelength - d, num_modes + 2, guess, radius)
             for m in modes:
                 n_p = _match(m._yee, plus)
                 n_m = _match(m._yee, minus)
@@ -193,7 +202,7 @@ class ModeSolver:
         effective index of the fundamental slab mode of the layer stack at that edge (a
         uniform cladding gives its own index), since a mode below it leaks sideways into
         that slab, as in a rib waveguide. In a bend the transformed material index is used,
-        which grows towards +x (the outside of the bend)."""
+        which grows towards the outside of the bend (-x)."""
         n = self.index(wavelength).real
         ax, ay = self.axes
         if bend_radius:
