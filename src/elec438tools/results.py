@@ -113,6 +113,14 @@ class Mode:
         S = self.Sz * self._w
         return float(S[inside].sum() / S.sum())
 
+    @property
+    def power_centroid(self) -> tuple:
+        """Power centre (xc, yc) in um: integral of x Sz (and y Sz) over the cross-section divided by
+        the integral of Sz. mode.power_centroid[0] is xc."""
+        S = self.Sz * self._w
+        P = S.sum()
+        return float(np.sum(self.x[:, None] * S) / P), float(np.sum(self.y[None, :] * S) / P)
+
     def overlap(self, other: "Mode") -> float:
         """Power coupling efficiency between two modes on the same mesh (the power overlap)."""
         if self.Ex.shape != other.Ex.shape or not np.allclose(self.x, other.x) or not np.allclose(self.y, other.y):

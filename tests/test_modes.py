@@ -83,6 +83,18 @@ def test_overlap_and_power_fraction():
     assert 0.5 < gamma < 1.0
 
 
+def test_power_centroid():
+    sim = et.strip_waveguide(width=0.5, height=0.22, region_width=4.0, dx=0.04, fine_dx=0.02)
+    straight = sim.solve(1.55, num_modes=1)["TE0"]
+    xc, yc = straight.power_centroid
+    S = straight.Sz * np.outer(*(a.h for a in sim.axes))
+    assert abs(xc) < 1e-6  # symmetric strip: centred on x = 0
+    assert abs(yc - np.sum(straight.y * S.sum(axis=0)) / S.sum()) < 1e-12
+    assert 0.0 < yc < 0.22
+    bent = sim.solve(1.55, num_modes=1, bend_radius=5.0)["TE0"]
+    assert bent.power_centroid[0] > 0.005  # the mode moves towards the outside of the bend, +x
+
+
 def test_width_sweep_and_dispersion():
     res = et.sweep(lambda w: et.strip_waveguide(width=w, dx=0.04, fine_dx=0.02), [0.4, 0.5, 0.6],
                    param_name="width (um)", num_modes=3)
