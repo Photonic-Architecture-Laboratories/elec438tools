@@ -19,7 +19,7 @@ from .solver import ModeSolver
 from .sweeps import DispersionResult, SweepResult, sweep
 from .waveguides import coupled_waveguides, rib_waveguide, slab_waveguide, slot_waveguide, strip_waveguide
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "ModeSolver", "Mode", "ModeSet", "sweep", "SweepResult", "DispersionResult",

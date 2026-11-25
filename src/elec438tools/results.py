@@ -114,15 +114,22 @@ class Mode:
         return float(S[inside].sum() / S.sum())
 
     @property
-    def power_centroid(self) -> tuple:
-        """Power centre (xc, yc) in um: integral of x Sz (and y Sz) over the cross-section divided by
-        the integral of Sz. mode.power_centroid[0] is xc."""
+    def power_centroid(self) -> tuple[float, float]:
+        """Centre of the mode's power (x_c, y_c) in um: the integrals of x Sz and y Sz over the
+        cross-section divided by the integral of Sz. In a bend (solve(..., bend_radius=...)) the
+        power centre moves towards -x, the outside of the bend."""
         S = self.Sz * self._w
+        X, Y = np.meshgrid(self.x, self.y, indexing="ij")
         P = S.sum()
-        return float(np.sum(self.x[:, None] * S) / P), float(np.sum(self.y[None, :] * S) / P)
+        return float((X * S).sum() / P), float((Y * S).sum() / P)
 
     def overlap(self, other: "Mode") -> float:
-        """Power coupling efficiency between two modes on the same mesh (the power overlap)."""
+        """Power coupling efficiency between two modes on the same mesh (the power overlap):
+        Re[(int E1 x H2*)(int E2 x H1*) / int E1 x H1*] / Re(int E2 x H2*).
+
+        It neglects reflection at the junction. Between a straight guide and a bend it agrees with a
+        full mode-matching calculation to about 1e-4; where an abrupt junction moves a high-contrast
+        sidewall (a width step), it can be off by ~1e-3 and exceed 1 slightly."""
         if self.Ex.shape != other.Ex.shape or not np.allclose(self.x, other.x) or not np.allclose(self.y, other.y):
             raise ValueError("overlap() needs both modes solved on the same mesh (same region and dx, dy).")
         w = self._w

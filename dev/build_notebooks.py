@@ -13,15 +13,18 @@ from nbclient import NotebookClient
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "Photonic-Architecture-Laboratories/elec438tools"
 
-SETUP = '''# Setup: installs elec438tools if it is missing (on Colab this takes ~20 s)
+SETUP = '''# Setup: installs the latest elec438tools from GitHub (on Colab this takes ~20 s)
 import importlib.util, subprocess, sys
-if importlib.util.find_spec("elec438tools") is None:
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q",
-                           "git+https://github.com/%s.git"])
+URL = "git+https://github.com/%s.git"
+if "google.colab" in sys.modules:  # Colab: always the latest version
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "--force-reinstall", "--no-deps", URL])
+elif importlib.util.find_spec("elec438tools") is None:
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", URL])
 
 import numpy as np
 import matplotlib.pyplot as plt
-import elec438tools as et''' % REPO
+import elec438tools as et
+print("elec438tools", et.__version__)''' % REPO
 
 
 def howto(name, folder="tutorials"):
@@ -33,10 +36,10 @@ def howto(name, folder="tutorials"):
 1. Open the course copy: {url}
    You can run and even edit this copy, but nothing you do is kept: Colab cannot save it back to GitHub, so your changes disappear when you close the tab.
 2. To keep your work, make your own copy first: **File → Save a copy in Drive**. Colab opens the copy ("Copy of {name}"), which is saved in your Google Drive under *Colab Notebooks*. Work in that copy from now on.
-3. Run the cells in order with **Shift + Enter**, or all at once with **Runtime → Run all**. The first code cell installs `elec438tools` (about 20 s). Colab forgets installed packages when its runtime restarts, so that cell runs again in each new session.
+3. Run the cells in order with **Shift + Enter**, or all at once with **Runtime → Run all**. The first code cell installs the latest version of `elec438tools` from GitHub (about 20 s) and prints its version number. Colab forgets installed packages when its runtime restarts, so that cell runs again in each new session. Start each homework in a fresh session (**Runtime → Disconnect and delete runtime**, then run the first cell), so that you get the latest version with every update.
 4. Keep the default **CPU** runtime. The solver does not use a GPU, so a GPU runtime will not make it faster.
 
-**On your own computer:** run `pip install git+https://github.com/Photonic-Architecture-Laboratories/elec438tools.git` once, then open the notebook in Jupyter or VS Code.
+**On your own computer:** run `pip install git+https://github.com/Photonic-Architecture-Laboratories/elec438tools.git` once, then open the notebook in Jupyter or VS Code. Before each homework, update it with `pip install --force-reinstall --no-deps git+https://github.com/Photonic-Architecture-Laboratories/elec438tools.git`.
 
 **Updates:** if the course copy changes during the semester, open the link again and save a new copy; your old copy keeps your own work."""
 
@@ -208,10 +211,10 @@ sm = slab.solve(1.55, num_modes=2, group_index=True)
 print(sm)
 sm["TE0"].plot("Ex");'''),
     ("md", r"""**Exercise 5.** Solve 220 nm thick strips of width 0.5, 1, 2 and 4 um and print the $n_\mathrm{eff}$ of TE0 for each, next to the slab's TE0 above."""),
-    ("md", """A **bend** can be modelled with `solve(..., bend_radius=b)`. The centre of curvature lies a distance $b$ to the right of the simulation region, so the bend radius $R$ of the waveguide's centre line is $b$ plus the distance from the centre line to the right boundary: $R = b + 2.0$ um in the 4 um wide region below. The outside of the bend is on the left ($-x$), and the mode moves towards it. (Bend *loss* needs absorbing boundaries, which this version does not have yet, so only $n_\\mathrm{eff}$ and the mode shape are meaningful.)"""),
+    ("md", """A **bend** can be modelled with `solve(..., bend_radius=b)`. The centre of curvature lies to the right of the region, a distance `b` from its right boundary, so the waveguide's own bend radius is $R = b$ plus the distance from the waveguide to that boundary (2 um in the 4 um wide region below; `sim.bend_reference_radius(b)` gives it). The bend acts like a straight waveguide whose index is tilted, $n(x)(1 - x/R)$: higher on the outside of the bend, on the left, so the mode moves that way. $n_\\mathrm{eff}$, the fields, the power and overlaps of a bent mode are all computed; bend *loss* needs absorbing boundaries, which this version does not have yet."""),
     ("code", '''wide = et.strip_waveguide(0.5, 0.22, region_width=4.0)
 fig, axs = plt.subplots(1, 2, figsize=(11, 3.2))
-for a, R in zip(axs, (None, 5.0)):
+for a, R in zip(axs, (None, 5.0)):           # R: the waveguide's bend radius (um)
     m = wide.solve(1.55, num_modes=1, bend_radius=R - 2.0 if R else None)[0]
     m.plot("E2", ax=a, xlim=(-1.0, 1.0), ylim=(-0.5, 0.7))
     a.set_title(f"R = {R} um, neff = {m.neff.real:.4f}" if R else f"straight, neff = {m.neff.real:.4f}")

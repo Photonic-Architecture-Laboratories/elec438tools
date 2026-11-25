@@ -162,13 +162,35 @@ def averaged_eps(structures, background, wl, ax, ay, subpixel=4, bend_radius=Non
     eps_z = E.mean(axis=(1, 3))
 
     if bend_radius:
-        # conformal transformation: the bend becomes a straight guide with a tilted index
-        fx_half = (1 + (ax.centers - bend_x) / bend_radius) ** 2
-        fx_int = (1 + (ax.nodes - bend_x) / bend_radius) ** 2
-        eps_x = eps_x * fx_half[:, None]
-        eps_y = eps_y * fx_int[:, None]
-        eps_z = eps_z * fx_int[:, None]
+        q_half, q_int = bend_factors(ax, bend_radius, bend_x)
+        eps_x = eps_x * q_half[:, None]
+        eps_y = eps_y * q_int[:, None]
+        eps_z = eps_z / q_int[:, None]
     return eps_x, eps_y, eps_z
+
+
+def bend_factors(ax, bend_radius, bend_x):
+    """q = r / R = 1 + (x - bend_x) / R at the half (centre) and integer (node) x positions.
+
+    R is the radius at x = bend_x, signed: R > 0 puts the centre of curvature at bend_x - R,
+    R < 0 at bend_x + |R| (ModeSolver uses this: its centre of curvature lies to the right).
+    The bend is solved exactly in cylindrical coordinates (r = R q, y, theta), written as a
+    straight waveguide filled with an equivalent anisotropic medium
+    (transformation optics, scale factors h_x = h_y = 1, h_theta = q):
+        eps_x, eps_y, mu_x, mu_y  multiplied by q,   eps_z, mu_z  divided by q.
+    The transverse fields are then the physical E_r, E_y, H_r, H_y at the physical radial
+    offset x, the power through the cross-section is the usual integral of (E x H*) . z, and
+    neff = beta / k0 refers to the radius R at x = bend_x. The often-used approximation that
+    multiplies eps by q^2 and keeps mu = 1 gives the same wave speed sqrt(eps_x mu_y) = n q,
+    but an H field too large by q on the outside of the bend."""
+    return 1 + (ax.centers - bend_x) / bend_radius, 1 + (ax.nodes - bend_x) / bend_radius
+
+
+def bend_mu(ax, ay, bend_radius, bend_x):
+    """Relative permeability (mu_x at Hx, mu_y at Hy, mu_z at Hz) of the bend's equivalent medium."""
+    q_half, q_int = bend_factors(ax, bend_radius, bend_x)
+    ones = np.ones((ax.N, ay.N))
+    return ones * q_int[:, None], ones * q_half[:, None], ones / q_half[:, None]
 
 
 # --- operators and eigen-solve ---------------------------------------------------------
@@ -196,7 +218,7 @@ def _derivatives(ax: Axis, k0: float):
     return Df / k0, Db / k0
 
 
-def build_operators(ax, ay, eps_x, eps_y, eps_z, k0):
+def build_operators(ax, ay, eps_x, eps_y, eps_z, k0, mu=None):
     Nx, Ny = ax.N, ay.N
     Dxf, Dxb = _derivatives(ax, k0)
     Dyf, Dyb = _derivatives(ay, k0)
@@ -207,10 +229,14 @@ def build_operators(ax, ay, eps_x, eps_y, eps_z, k0):
     ey = sp.diags(eps_y.ravel())
     iez = sp.diags(1 / eps_z.ravel())
     I = sp.identity(Nx * Ny, format="csr")
+    if mu is None:  # mu = 1 everywhere (straight waveguides)
+        mx = my = imz = I
+    else:  # diagonal mu at the Hx, Hy, Hz positions (bends)
+        mx, my, imz = sp.diags(mu[0].ravel()), sp.diags(mu[1].ravel()), sp.diags(1 / mu[2].ravel())
     # beta [Hx; Hy] = Q [Ex; Ey]   and   beta [Ex; Ey] = R [Hx; Hy]
-    Q = sp.bmat([[Vx @ Uy, -ey - Vx @ Ux], [ex + Vy @ Uy, -Vy @ Ux]], format="csr")
-    R = sp.bmat([[-Ux @ iez @ Vy, I + Ux @ iez @ Vx], [-I - Uy @ iez @ Vy, Uy @ iez @ Vx]], format="csr")
-    return dict(Q=Q, R=R, Ux=Ux, Uy=Uy, Vx=Vx, Vy=Vy, iez=iez)
+    Q = sp.bmat([[Vx @ imz @ Uy, -ey - Vx @ imz @ Ux], [ex + Vy @ imz @ Uy, -Vy @ imz @ Ux]], format="csr")
+    R = sp.bmat([[-Ux @ iez @ Vy, my + Ux @ iez @ Vx], [-mx - Uy @ iez @ Vy, Uy @ iez @ Vx]], format="csr")
+    return dict(Q=Q, R=R, Ux=Ux, Uy=Uy, Vx=Vx, Vy=Vy, iez=iez, imz=imz)
 
 
 def _kept_dofs(ax, ay):
@@ -224,10 +250,10 @@ def _kept_dofs(ax, ay):
     return keep
 
 
-def solve(ax, ay, eps, wavelength, num_modes, n_guess):
+def solve(ax, ay, eps, wavelength, num_modes, n_guess, mu=None):
     """Solve the eigenproblem. Returns neff (complex, sorted by Re desc) and raw Yee fields."""
     k0 = 2 * np.pi / wavelength
-    ops = build_operators(ax, ay, *eps, k0)
+    ops = build_operators(ax, ay, *eps, k0, mu=mu)
     P = (ops["R"] @ ops["Q"]).tocsc()
     keep = _kept_dofs(ax, ay)
     idx = np.flatnonzero(keep)
@@ -263,7 +289,7 @@ def fields_from_e(e, neff, ops, Nx, Ny):
     Ex, Ey = e[:N], e[N:]
     h = ops["Q"] @ e / neff
     Hx, Hy = h[:N], h[N:]
-    Hz = -1j * (ops["Ux"] @ Ey - ops["Uy"] @ Ex)
+    Hz = -1j * (ops["imz"] @ (ops["Ux"] @ Ey - ops["Uy"] @ Ex))
     Ez = 1j * (ops["iez"] @ (ops["Vx"] @ Hy - ops["Vy"] @ Hx))
     shape = (Nx, Ny)
     return {

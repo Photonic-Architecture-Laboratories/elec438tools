@@ -142,11 +142,25 @@ class ModeSolver:
                           "Use a coarser default mesh plus refine_mesh() around the core.", stacklevel=3)
         return n_max
 
+    def bend_reference_radius(self, bend_radius: float) -> float:
+        """Radius at the region's centre x = center[0] for a given bend_radius: bend_radius plus the
+        distance from the centre to the right boundary. neff in a bend refers to this radius."""
+        return float(bend_radius + (self.axes[0].hi - self.center[0]))
+
     def _raw(self, wavelength, num_modes, n_guess, bend_radius):
         ax, ay = self.axes
+        signed = None
+        if bend_radius:
+            if bend_radius <= 0:
+                raise ValueError("bend_radius must be positive (um): the distance from the region's right boundary "
+                                 "to the centre of curvature.")
+            # centre of curvature at x = right boundary + bend_radius: fde takes the radius at center[0],
+            # negative because the centre of curvature lies at +x
+            signed = -self.bend_reference_radius(bend_radius)
         eps = fde.averaged_eps(self.structures, self.background, wavelength, ax, ay, self.subpixel,
-                               bend_radius=bend_radius, bend_x=self.center[0])
-        return fde.solve(ax, ay, eps, wavelength, num_modes, n_guess)
+                               bend_radius=signed, bend_x=self.center[0])
+        mu = fde.bend_mu(ax, ay, signed, self.center[0]) if bend_radius else None
+        return fde.solve(ax, ay, eps, wavelength, num_modes, n_guess, mu=mu)
 
     def solve(self, wavelength: float = 1.55, num_modes: int = 6, n_guess: float | None = None,
               bend_radius: float | None = None, group_index: bool = False) -> ModeSet:
@@ -157,12 +171,16 @@ class ModeSolver:
         wavelength : vacuum wavelength in um.
         num_modes : number of modes to return.
         n_guess : the solver returns the modes whose effective index is closest to this value.
-        bend_radius : b in um (conformal transformation); the centre of curvature lies a distance b
-            to the right of the region's right boundary, so the bend radius at center[0] is
-            R = b + (right boundary - center[0]), e.g. R = b + 2.0 in a 4 um wide region. The
-            index becomes n(x) (1 - (x - center[0])/R): the outside of the bend is -x and the mode
-            shifts towards -x. neff is referred to the radius R at center[0]. Radiation loss of
-            bends is not computed with metal boundaries.
+        bend_radius : distance in um from the region's right boundary to the centre of curvature,
+            which lies to the right of the region (so no region can reach it). A waveguide at x
+            has the bend radius  bend_radius + (right boundary - x); the outside of the bend is
+            at -x, and the mode shifts that way: the bend acts like a straight waveguide whose
+            index is tilted, n(x) (1 - x/R). neff refers to the bend radius at the region's centre,
+            bend_reference_radius(bend_radius) = bend_radius + region_width / 2 when the region
+            is centred on the waveguide. The fields, power_fraction, power_centroid and overlap
+            are those of the real bent mode, and mode.guided works as for a straight waveguide;
+            the region may be made as wide as you like. Bend loss is not computed with metal
+            boundaries.
         group_index : also compute ng = neff - wavelength * dneff/dwavelength for each mode
             (two extra solves at wavelength * (1 +- 1e-3)).
 
@@ -172,21 +190,24 @@ class ModeSolver:
         user_guess = n_guess is not None
         if n_guess is None:
             n_guess = n_max
-        radius = None
+        n_clad = self._edge_index(wavelength)
         if bend_radius:
-            if self.region_width is None or bend_radius < 0:
-                raise ValueError("bend_radius needs a 2D region (region_width) and b >= 0.")
-            # signed radius about center[0]; negative because the centre of curvature is on the right
-            radius = -(bend_radius + self.axes[0].hi - self.center[0])
-        raw = self._raw(wavelength, num_modes, n_guess, radius)
-        n_clad = self._edge_index(wavelength, radius)
-        modes = [Mode(i, neff, F, wavelength, self, n_clad, bend_radius) for i, (neff, F) in enumerate(raw)]
-        if group_index:
+            modes = self._bend_modes(wavelength, num_modes, n_guess, user_guess, bend_radius, n_clad)
+        else:
+            raw = self._raw(wavelength, num_modes, n_guess, None)
+            modes = [Mode(i, neff, F, wavelength, self, n_clad) for i, (neff, F) in enumerate(raw)]
+        if group_index and bend_radius:
+            d = 1e-3 * wavelength
+            for m in modes:  # each mode on its own: modes at the outer boundary may lie between them
+                n_p = _match(m._yee, self._raw(wavelength + d, 3, m.neff.real, bend_radius))
+                n_m = _match(m._yee, self._raw(wavelength - d, 3, m.neff.real, bend_radius))
+                m.ng = (m.neff - wavelength * (n_p - n_m) / (2 * d)).real
+        elif group_index:
             d = 1e-3 * wavelength
             # a shift just above the top mode finds the same set of modes, faster
             guess = n_guess if user_guess else max(m.neff.real for m in modes) + 0.01
-            plus = self._raw(wavelength + d, num_modes + 2, guess, radius)
-            minus = self._raw(wavelength - d, num_modes + 2, guess, radius)
+            plus = self._raw(wavelength + d, num_modes + 2, guess, bend_radius)
+            minus = self._raw(wavelength - d, num_modes + 2, guess, bend_radius)
             for m in modes:
                 n_p = _match(m._yee, plus)
                 n_m = _match(m._yee, minus)
@@ -195,20 +216,61 @@ class ModeSolver:
         ms._warn_boundary()
         return ms
 
-    def _edge_index(self, wavelength, bend_radius=None):
+    def _bend_modes(self, wavelength, num_modes, n_guess, user_guess, R, n_clad):
+        """Modes of a bend, with the guided ones found even when the region extends past the caustic.
+
+        Beyond the caustic (towards -x, the outside), the cladding's equivalent index n r/Rc exceeds
+        a mode's neff, and the metal boundary there holds modes of the outer cladding.
+        They are not guided, and they can have a higher neff than the waveguide's modes, so a search
+        from the top would return them instead. The search therefore starts from the straight
+        guide's guided modes (their neff changes little in a bend)."""
+        x0, Rc = self.center[0], self.bend_reference_radius(R)
+        n_outer = n_clad * (1 + (x0 - self.axes[0].lo) / Rc)  # highest equivalent cladding index (left edge)
+        if user_guess:
+            guesses = [(n_guess, num_modes)]
+        else:
+            straight = [neff.real for neff, _ in self._raw(wavelength, num_modes, n_guess, None) if neff.real > n_clad]
+            if not straight or n_outer < min(straight):  # no mode of the outer cladding above them
+                guesses = [(n_guess, num_modes)]
+            else:
+                guesses = [(n, 3) for n in straight]
+        found = []
+        for g, k in guesses:
+            for neff, F in self._raw(wavelength, k, g, R):
+                if all(abs(neff - f[0]) > 1e-9 for f in found):
+                    found.append((neff, F))
+        modes = [Mode(0, neff, F, wavelength, self, n_clad, R) for neff, F in found]
+        for m in modes:
+            m.guided = self._bend_guided(m, n_clad, R)
+        if len(guesses) > 1:  # keep the guided modes first, then the nearest others
+            modes = sorted(modes, key=lambda m: not m.guided)[:max(num_modes, sum(m.guided for m in modes))]
+        modes = sorted(modes, key=lambda m: -m.neff.real)
+        for i, m in enumerate(modes):
+            m.index = i
+        return modes
+
+    def _bend_guided(self, m, n_clad, R):
+        """Guided in a bend: neff above n_clad and at most 1 % of the power beyond the caustic."""
+        if not m.neff.real > n_clad + 1e-9:
+            return False
+        Rc = self.bend_reference_radius(R)
+        x_caustic = self.center[0] - Rc * (m.neff.real / n_clad - 1)  # outside of the bend is at -x
+        S = m.Sz * m._w
+        total = S.sum()
+        if not np.isfinite(total) or total <= 0:
+            return False
+        return bool(S[m.x < x_caustic, :].sum() / total < 0.01)
+
+    def _edge_index(self, wavelength):
         """The effective index a mode must exceed to be guided.
 
         Top and bottom edges: the highest material index there. Left and right edges: the
         effective index of the fundamental slab mode of the layer stack at that edge (a
         uniform cladding gives its own index), since a mode below it leaks sideways into
-        that slab, as in a rib waveguide. In a bend the transformed material index is used,
-        which grows towards the outside of the bend (-x)."""
+        that slab, as in a rib waveguide. A bend uses the same threshold, with its caustic
+        condition added (solve)."""
         n = self.index(wavelength).real
         ax, ay = self.axes
-        if bend_radius:
-            n = n * (1 + (ax.centers[:, None] - self.center[0]) / bend_radius)
-            edges = [n[0, :], n[-1, :], n[:, 0], n[:, -1]]
-            return float(max(e.max() for e in edges))
         levels = [n[:, 0].max(), n[:, -1].max()]
         if not ax.uniform:
             levels += [self._slab_index(wavelength, n[0, :], ax.centers[0]),

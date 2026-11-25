@@ -58,4 +58,4 @@ The solver is tested against exact slab solutions, the reference values on the S
 
 ## Current scope
 
-Metal (PEC) boundaries; materials Si, SiO2, air, and any constant index. Bends give neff and mode shape; bend loss needs absorbing boundaries, which are not in this version.
+Metal (PEC) boundaries; materials Si, SiO2, air, and any constant index. Bends (`bend_radius` is measured from the region's right boundary) give neff, the mode's fields and power, and overlaps; bend loss needs absorbing boundaries, which are not in this version.

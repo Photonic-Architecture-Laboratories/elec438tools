@@ -78,7 +78,7 @@ disp.plot("ng"); disp.plot("D")      # also disp.neff, disp.ng, disp.D arrays, s
 - `.plot_index(wavelength=1.55, show_mesh=False, xlim=None, ylim=None)`, `.index(wavelength)` → n array `[ix, iy]`, `.x`, `.y`, `.mesh_info()`
 - `.solve(wavelength=1.55, num_modes=6, n_guess=None, bend_radius=None, group_index=False)` → `ModeSet`
   - `n_guess`: the solver returns the modes whose neff is closest to this value (default: highest index present → fundamental first).
-  - `bend_radius` (um): b, the distance from the region's right boundary to the centre of curvature (conformal transformation). The bend radius of the centre line at center[0] is R = b + (right boundary − center[0]), so `bend_radius = R - 2.0` in a 4 um wide region; if you change the region, change b with it. The index becomes n(x)(1 − x/R): the outside of the bend is −x and the mode shifts to −x. Gives neff and shape only (no bend loss with metal boundaries). Make `region_width` large enough.
+  - `bend_radius` (um): distance from the region's **right boundary** to the centre of curvature, which lies to the right of the region (no region can reach it). A waveguide at x has bend radius `bend_radius + (right boundary - x)`; for a builder (waveguide centred) that is `bend_radius + region_width/2`, also given by `sim.bend_reference_radius(bend_radius)`. The bend acts like a straight waveguide with a tilted index n(x)(1 − x/R): the outside of the bend is at -x and the mode shifts that way. neff refers to the bend radius at the region's centre. Fields, `power_fraction`, `power_centroid` and `overlap` are those of the real bent mode, `mode.guided` works as for a straight waveguide, and the region may be made as wide as you like (change `bend_radius` with it to keep the same R). No bend loss (metal boundaries).
   - `group_index=True`: fills `mode.ng` (2 extra solves).
 - `.wavelength_sweep(wavelengths, num_modes=2, n_guess=None)` → `DispersionResult`
 
@@ -89,8 +89,8 @@ disp.plot("ng"); disp.plot("D")      # also disp.neff, disp.ng, disp.D arrays, s
 - Scalars: `neff` (complex), `ng` (None unless computed), `beta` (rad/um), `loss_db_per_cm`, `te_fraction` (∫|Ex|²/∫(|Ex|²+|Ey|²)), `polarization` ("TE"/"TM"), `name`, `guided`, `n_clad` (guided threshold), `effective_area` (um²), `boundary_fraction`, `wavelength`, `power`.
 - Fields (complex, on cell centres, `[ix, iy]`, normalised to max|E| = 1; H in matching physical units ≈ n/377): `Ex Ey Ez Hx Hy Hz`, `E2` (|E|²), `Sz` (Poynting z), `x`, `y`, `fields` dict.
 - `power_fraction(shape_or_(x0, x1, y0, y1))` → fraction of the mode's power inside: integral of Sz = ½Re(E×H*)·z over the shape divided by the integral over the whole cross-section (power confinement factor). Not an |E|² integral.
-- `power_centroid` (property) → `(xc, yc)` in um, the power centre: integral of x Sz (y Sz) over the cross-section divided by the integral of Sz. `mode.power_centroid[0]` is xc.
-- `overlap(other_mode)` → power coupling between two modes on the same mesh.
+- `power_centroid` → (x_c, y_c) in um, the centre of the mode's power: ∫x Sz dA / ∫Sz dA and ∫y Sz dA / ∫Sz dA (integrated with the mesh's cell areas, so it is correct on a graded mesh). In a bend it moves towards -x, the outside of the bend.
+- `overlap(other_mode)` → power coupling between two modes on the same mesh (neglects reflection; for straight-to-bend junctions it matches mode matching to ~1e-4, for abrupt width steps it can be off by ~1e-3).
 - `plot(quantity="E2", part=None, ax=None, cmap=None, xlim=None, ylim=None)`: quantities `Ex Ey Ez Hx Hy Hz` (magnitude by default), `E`, `E2`, `H`, `H2`, `Sz`, and wrapped forms `"|Ex|"`, `"Re(Ex)"`, `"Im(Hy)"`, `"phase(Ex)"`, `"|E|^2"`.
 - `plot_fields(xlim, ylim)`, `plot_slice(quantity="E2", x=None, y=None)`: `y=` horizontal cut, `x=` vertical cut, neither: both through the maximum.
 - `save("file.mat")` (scipy.io `.mat` format) or `save("file.npz")` (NumPy).
