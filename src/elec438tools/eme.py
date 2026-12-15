@@ -87,6 +87,13 @@ class EME:
                                   name=name or f"section {len(self.sections)}"))
         return len(self.sections) - 1
 
+    def set_length(self, section: int, length: float):
+        """Change the length (um) of one section, e.g. before plot_layout(). A result already solved
+        keeps its own lengths; use EMEResult.length_sweep to vary a length without solving again."""
+        if length < 0:
+            raise ValueError("length must be >= 0 (um).")
+        self.sections[section]["length"] = float(length)
+
     def cell_structures(self, section: int, k: int) -> list:
         sec = self.sections[section]
         f = sec["structures"]
