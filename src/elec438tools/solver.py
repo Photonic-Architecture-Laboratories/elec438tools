@@ -28,6 +28,13 @@ class ModeSolver:
     boundary : "metal" (perfect electric conductor on all four sides). Fields must decay
         before reaching it, so place it >= ~1 um from any high-index core.
     subpixel : sub-samples per cell edge used to average the permittivity at interfaces.
+    mirror : None, "even" or "odd". For a structure that is mirror symmetric about x = center[0],
+        solve only the right half and keep the modes of one symmetry class:
+          "even": Ex even in x (TE0, TE2, ..., and TM1, TM3, ...): a metal wall at the mirror plane
+          "odd":  Ex odd in x (TE1, TE3, ..., and TM0, TM2, ...): a magnetic wall at the mirror plane
+        The solve is about 2-3x faster and needs about half as many modes; the fields are unfolded
+        to the full region, so everything else works as without it. The left half of the mesh is
+        the mirror image of the right half.
 
     Example
     -------
@@ -39,7 +46,7 @@ class ModeSolver:
 
     def __init__(self, region_width: float | None, region_height: float, dx: float = 0.02,
                  dy: float | None = None, center: tuple[float, float] = (0.0, 0.0), background="air",
-                 boundary: str = "metal", subpixel: int = 4):
+                 boundary: str = "metal", subpixel: int = 4, mirror: str | None = None):
         if boundary != "metal":
             raise ValueError("Only boundary='metal' is available for now.")
         if region_width is not None and region_width <= 0 or region_height <= 0:
@@ -53,6 +60,12 @@ class ModeSolver:
         self.subpixel = int(subpixel)
         self.structures: list[Shape] = []
         self.refinements: list[tuple] = []
+        if mirror not in (None, "even", "odd"):
+            raise ValueError('mirror must be None, "even" (Ex even: TE0, TE2, TM1, ...) or "odd" (Ex odd: TE1, TM0, ...).')
+        if mirror and region_width is None:
+            raise ValueError("mirror needs a 2D region (region_width).")
+        self.mirror = mirror
+        self._axes_half = None
         self._bc = {"xmin": "pec", "xmax": "pec", "ymin": "pec", "ymax": "pec"}
         self._n_pml = 0
         self._axes = None
@@ -79,8 +92,16 @@ class ModeSolver:
             ox = [(a, b, d) for a, b, _, _, d, _ in self.refinements]
             oy = [(c, e, d) for _, _, c, e, _, d in self.refinements]
             bx, by = self._breakpoints()
-            ax = fde.make_axis(self.region_width, self.center[0], self.dx, ox, self._bc["xmin"], self._bc["xmax"],
-                               self._n_pml, bx)
+            if self.mirror:
+                cx = self.center[0]
+                half = fde.make_axis(self.region_width / 2, cx + self.region_width / 4, self.dx, ox,
+                                     "pec" if self.mirror == "even" else "pmc", self._bc["xmax"], self._n_pml,
+                                     [b for b in bx if b > cx])
+                ax = fde.mirror_axis(half)
+                self._axes_half = half
+            else:
+                ax = fde.make_axis(self.region_width, self.center[0], self.dx, ox, self._bc["xmin"], self._bc["xmax"],
+                                   self._n_pml, bx)
             ay = fde.make_axis(self.region_height, self.center[1], self.dy, oy, self._bc["ymin"], self._bc["ymax"],
                                self._n_pml, by)
             self._axes = (ax, ay)
@@ -144,6 +165,13 @@ class ModeSolver:
 
     def _raw(self, wavelength, num_modes, n_guess, bend_radius):
         ax, ay = self.axes
+        if self.mirror:
+            if bend_radius:
+                raise ValueError("A bend is not mirror symmetric: use mirror=None with bend_radius.")
+            half = self._axes_half
+            eps = fde.averaged_eps(self.structures, self.background, wavelength, half, ay, self.subpixel)
+            raw = fde.solve(half, ay, eps, wavelength, num_modes, n_guess)
+            return [(neff, fde.unfold_x(F, self.mirror)) for neff, F in raw]
         eps = fde.averaged_eps(self.structures, self.background, wavelength, ax, ay, self.subpixel,
                                bend_radius=bend_radius, bend_x=self.center[0])
         return fde.solve(ax, ay, eps, wavelength, num_modes, n_guess)
@@ -191,7 +219,7 @@ class ModeSolver:
                 n_p = _match(m._yee, plus)
                 n_m = _match(m._yee, minus)
                 m.ng = (m.neff - wavelength * (n_p - n_m) / (2 * d)).real
-        ms = ModeSet(modes, wavelength=wavelength)
+        ms = ModeSet(modes, wavelength=wavelength, mirror=self.mirror)
         ms._warn_boundary()
         return ms
 
@@ -236,7 +264,8 @@ class ModeSolver:
 
     def __repr__(self):
         xs = "invariant" if self.region_width is None else f"{self.region_width} um"
-        return (f"ModeSolver(region_width={xs}, region_height={self.region_height} um, background={self.background.name}, "
+        sym = f", mirror={self.mirror!r}" if self.mirror else ""
+        return (f"ModeSolver(region_width={xs}, region_height={self.region_height} um, background={self.background.name}{sym}, "
                 f"{len(self.structures)} structures; {self.mesh_info()})")
 
 

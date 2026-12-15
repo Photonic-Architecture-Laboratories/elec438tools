@@ -121,6 +121,31 @@ def make_axis(span, center, d, overrides, bc_min, bc_max, n_pml, breakpoints=())
     return Axis(edges, lo, hi, bc_min, bc_max, n_min, n_max)
 
 
+def mirror_axis(half: Axis) -> Axis:
+    """The full axis whose right half is `half` (which starts on the mirror plane) and whose left
+    half is its mirror image."""
+    x0 = half.edges[0]
+    edges = np.concatenate([2 * x0 - half.edges[:0:-1], half.edges])
+    return Axis(edges, 2 * x0 - half.hi, half.hi, half.bc_max, half.bc_max)
+
+
+# parity of each component under x -> -x for modes with Ex even (flip all for Ex odd)
+_PARITY_EVEN = {"Ex": 1, "Hy": 1, "Hz": 1, "Ey": -1, "Ez": -1, "Hx": -1}
+_AT_CENTERS = ("Ex", "Hy", "Hz")   # x positions c_i; the others sit at the nodes e_i
+
+
+def unfold_x(F, mirror):
+    """Raw Yee fields on the right half (node 0 on the mirror plane) -> fields on the full mesh."""
+    out = {}
+    for k, A in F.items():
+        s = _PARITY_EVEN[k] * (1 if mirror == "even" else -1)
+        if k in _AT_CENTERS:
+            out[k] = np.vstack([s * A[::-1], A])
+        else:   # the outer wall node of the full mesh, the mirrored nodes, then the right half
+            out[k] = np.vstack([np.zeros((1, A.shape[1]), A.dtype), s * A[:0:-1], A])
+    return out
+
+
 # --- permittivity ----------------------------------------------------------------------
 
 def _samples(lo, hi, S):

@@ -72,8 +72,9 @@ disp.plot("ng"); disp.plot("D")      # also disp.neff, disp.ng, disp.D arrays, s
 
 `fine_dx` is the mesh inside a box 0.1 um around the core; `dx` elsewhere; `fine_dx=None` gives a uniform mesh.
 
-### `ModeSolver(region_width, region_height, dx=0.02, dy=None, center=(0, 0), background="air", boundary="metal", subpixel=4)`
+### `ModeSolver(region_width, region_height, dx=0.02, dy=None, center=(0, 0), background="air", boundary="metal", subpixel=4, mirror=None)`
 - `region_width=None` → 1D problem (invariant in x).
+- `mirror="even"` or `"odd"`: for a structure mirror symmetric about x = center[0], solve only the right half and return one symmetry class. `"even"` (Ex even in x): TE0, TE2, …, TM1, TM3, … (a metal wall on the mirror plane); `"odd"` (Ex odd): TE1, TE3, …, TM0, TM2, … (a magnetic wall). 2–3× faster; fields come back unfolded on the full region, so everything else is unchanged. Names follow the true order (the first odd TE mode is "TE1"). The structure must be symmetric; the left half of the mesh mirrors the right half.
 - `.add(*shapes)`, `.refine_mesh(x_min, x_max, y_min, y_max, dx, dy=None)`
 - `.plot_index(wavelength=1.55, show_mesh=False, xlim=None, ylim=None)`, `.index(wavelength)` → n array `[ix, iy]`, `.x`, `.y`, `.mesh_info()`
 - `.solve(wavelength=1.55, num_modes=6, n_guess=None, bend_radius=None, group_index=False)` → `ModeSet`
@@ -99,6 +100,30 @@ disp.plot("ng"); disp.plot("D")      # also disp.neff, disp.ng, disp.D arrays, s
 - `et.sweep(build, values, wavelength=1.55, num_modes=6, param_name="parameter", guided_only=True, keep_modes=False, **solve_kwargs)` → `SweepResult` with `values`, `neff_te`, `neff_tm`, `ng_te`, `ng_tm` (arrays `(n_values, n_modes)`, NaN-padded, ordered by neff within each polarization), `n_clad`, `num_guided(pol)`, `plot(quantity="neff"|"ng")`, `to_dataframe()`. `build` is a function value → ModeSolver. Pass `group_index=True` to get ng.
 - `DispersionResult`: `wavelengths`, `neff`, `ng`, `D` (ps/(nm·km)), `names`, `plot("neff"|"ng"|"D")`, `to_dataframe()`. Use ≥ 5 wavelengths, ≤ 20 nm apart.
 
+### EME: `EME(region_width, region_height, dx=0.02, dy=None, center=(0, 0), background="SiO2", subpixel=8, mirror=None)`
+Eigenmode expansion for a cross-section that changes along z (tapers, MMIs, junctions). The device is a chain of sections; each section is cut into cells; every cell has a constant cross-section (taken at its middle) solved on one mesh shared by all cells; modes are matched at every cell boundary and the scattering matrices are cascaded.
+- `.refine_mesh(x_min, x_max, y_min, y_max, dx, dy=None)`: as for ModeSolver; applies to every cell. The mesh does not follow the geometry, so cover the widest core.
+- `.add_section(length, structures, num_cells=1)` → section index. `structures` is a list of shapes (constant cross-section, one cell) or a function `f(u)` returning the shapes at relative position `u` ∈ [0, 1] along the section (cell k of N is taken at u = (k + 0.5)/N). Sections are added left to right; the first and last cells are the ports.
+- `.solve(wavelength=1.55, num_modes=25, verbose=True)` → `EMEResult`. Takes about one mode solve per cell (identical neighbouring cells are solved once).
+- `.plot_layout(y=0.11)`: top-down view of the index at height y along z, as the cells see it. `.solver(shapes)`: the ModeSolver of one cross-section on the shared mesh.
+- `EMEResult`: `.transmission(mode_in="TE0", mode_out="TE0")` = |S21|² (left port mode → right port mode), `.reflection(mode_in, mode_out)` = |S11|², `.mode_powers(mode_in)` → (transmitted, reflected) power in every port mode, `.length_sweep(section, lengths, mode_in, mode_out)` → transmission as one section's length changes, **without new mode solves** (a function-of-u section keeps its cells' cross-sections, stretched), `.port_modes` (ModeSets of the first and last cells; pick modes by name), `.S` (dict S11, S12, S21, S22).
+- Use `mirror="even"` for a symmetric device fed by TE0: only even modes can be excited, so the same number of modes reaches twice as far up the spectrum.
+
+```python
+def xs(w_core, w_slab):          # strip (w_slab = w_core) to rib cross-section
+    return [et.Layer(-np.inf, 0, "SiO2"), et.Rect(w_slab, 0.09, y=0.045, material="Si"),
+            et.Rect(w_core, 0.22, y=0.11, material="Si")]
+eme = et.EME(region_width=6, region_height=2.4, dx=0.04, center=(0, 0.11), mirror="even")
+eme.refine_mesh(-0.6, 0.6, -0.1, 0.32, 0.02)
+eme.add_section(0.5, xs(0.45, 0.45))                                          # input strip
+taper = eme.add_section(10, lambda u: xs(0.45 + 0.35*u, 0.45 + 3.35*u), num_cells=20)
+eme.add_section(0.5, xs(0.80, 3.80))                                          # output rib
+res = eme.solve(wavelength=1.55, num_modes=25)
+lengths = np.geomspace(0.5, 100, 30)
+T = res.length_sweep(taper, lengths)            # TE0 -> TE0 against taper length
+```
+Convergence: the result must not change when you (1) add cells to every varying section (a staircase loses a little power at each step, and with too few cells T falls at long lengths instead of approaching 1) and (2) add modes. Abrupt junctions (MMI ends) need more modes than smooth tapers. Mode matching here is reciprocal and power conserving for any number of modes.
+
 ## Checks to run before trusting a number (tell the student when you skip one)
 
 1. **Plot the index** (`sim.plot_index()`) and confirm the geometry.
@@ -113,8 +138,8 @@ A default SOI strip solve takes ~2–5 s on a laptop (~50–130k unknowns). Cost
 
 ## Repository layout
 
-- `src/elec438tools/`: `solver.py` (ModeSolver), `results.py` (Mode, ModeSet), `fde.py` (mesh, permittivity averaging, eigen-solve), `geometry.py`, `materials.py`, `waveguides.py` (builders), `sweeps.py`, `plotting.py`
+- `src/elec438tools/`: `solver.py` (ModeSolver), `results.py` (Mode, ModeSet), `eme.py` (EME, EMEResult), `fde.py` (mesh, permittivity averaging, eigen-solve, mirror unfolding), `geometry.py`, `materials.py`, `waveguides.py` (builders), `sweeps.py`, `plotting.py`
 - `tutorials/`: notebooks numbered in the order students use them (`01_mode_solver_basics.ipynb` is the HW1 tutorial, `02_guided_modes.ipynb` the S02 lecture examples); built by `dev/build_notebooks.py`
-- `tests/`: `python -m pytest`; checks against exact slab solutions, the reference values on the S02 lecture slides, and femwell (FEM, optional)
+- `tests/`: `python -m pytest`; checks against exact slab solutions, the reference values on the S02 lecture slides, and femwell (FEM, optional); EME against the complete mode basis of a slab junction and a published 1x2 MMI (Sheng et al., IEEE Photonics J. 4, 2272 (2012)); mirror symmetry against full solves
 
 When changing solver code, run the tests. Keep the public API above stable: notebooks and student code depend on it.

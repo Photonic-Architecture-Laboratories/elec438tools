@@ -1,6 +1,7 @@
 """elec438tools: photonic waveguide tools for ELEC 438 (Integrated Photonics Design, Koc University).
 
 Mode solver: finite-difference eigenmode (FDE) on a Yee mesh.
+EME: eigenmode expansion for structures whose cross-section changes along z (tapers, MMIs).
 Units: um for lengths and wavelengths. Axes: x horizontal, y vertical, z propagation.
 
     import elec438tools as et
@@ -12,6 +13,7 @@ Units: um for lengths and wavelengths. Axes: x horizontal, y vertical, z propaga
 See AGENTS.md in the repository for the full reference.
 """
 
+from .eme import EME, EMEResult
 from .geometry import Circle, Layer, Polygon, Rect, Trapezoid
 from .materials import Air, Material, Si, SiO2, get_material
 from .results import Mode, ModeSet
@@ -22,7 +24,7 @@ from .waveguides import coupled_waveguides, rib_waveguide, slab_waveguide, slot_
 __version__ = "0.1.0"
 
 __all__ = [
-    "ModeSolver", "Mode", "ModeSet", "sweep", "SweepResult", "DispersionResult",
+    "ModeSolver", "Mode", "ModeSet", "EME", "EMEResult", "sweep", "SweepResult", "DispersionResult",
     "Rect", "Layer", "Polygon", "Trapezoid", "Circle",
     "Material", "Si", "SiO2", "Air", "get_material",
     "strip_waveguide", "rib_waveguide", "slot_waveguide", "coupled_waveguides", "slab_waveguide",
