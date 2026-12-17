@@ -56,6 +56,10 @@ You are welcome to use AI coding assistants. Point yours at [AGENTS.md](AGENTS.m
 
 The solver is tested against exact slab solutions, the reference values on the S02 lecture slides (agreement to ~1e-4 in neff), and an independent finite-element solver (femwell; TE0 of the 500 x 220 nm strip agrees to ~5e-4 at the default mesh). See `tests/`.
 
+## Eigenmode expansion (EME)
+
+`et.EME` propagates light through structures whose cross-section changes along z: tapers, MMIs, junctions. It cuts the device into cells, finds the modes of each cell with the mode solver, matches them at every boundary, and gives the scattering matrix between the modes at the two ends. Sweeping the length of a section needs no new mode solves. See [AGENTS.md](AGENTS.md) for the API and an example.
+
 ## Current scope
 
 Metal (PEC) boundaries; materials Si, SiO2, air, and any constant index. Bends (`bend_radius` is measured from the region's right boundary) give neff, the mode's fields and power, and overlaps; bend loss needs absorbing boundaries, which are not in this version.

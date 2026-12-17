@@ -203,13 +203,19 @@ class Mode:
 class ModeSet(list):
     """List of modes sorted by Re(neff), highest first. Index by number or by name: modes["TE0"]."""
 
-    def __init__(self, modes, wavelength):
+    def __init__(self, modes, wavelength, mirror=None):
         super().__init__(modes)
         self.wavelength = wavelength
+        self.mirror = mirror
         counts = {"TE": 0, "TM": 0}
+        # with mirror symmetry only every other mode exists: Ex even holds TE0, TE2, ... and
+        # TM1, TM3, ...; Ex odd holds TE1, TE3, ... and TM0, TM2, ...
+        offset = {None: {"TE": (1, 0), "TM": (1, 0)}, "even": {"TE": (2, 0), "TM": (2, 1)},
+                  "odd": {"TE": (2, 1), "TM": (2, 0)}}[mirror]
         for m in self:
             if m.guided:
-                m.name = f"{m.polarization}{counts[m.polarization]}"
+                step, first = offset[m.polarization]
+                m.name = f"{m.polarization}{first + step * counts[m.polarization]}"
                 counts[m.polarization] += 1
 
     def __getitem__(self, key):
@@ -227,7 +233,7 @@ class ModeSet(list):
 
     def guided(self) -> "ModeSet":
         """Only the guided modes."""
-        out = ModeSet([], self.wavelength)
+        out = ModeSet([], self.wavelength, mirror=self.mirror)
         out.extend(m for m in self if m.guided)
         return out
 
